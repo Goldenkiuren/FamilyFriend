@@ -560,7 +560,7 @@ function summary(result) {
 }
 
 // --- Cards --------------------------------------------------------------------------
-// Always on screen: idle before a job, blinking while it runs, then the results.
+// Always on screen: idle before a job, pulsing while it runs, then the results.
 function renderCards() {
   if (!state.info) return;
   stopPlayers();
@@ -568,10 +568,12 @@ function renderCards() {
   cards.replaceChildren();
   state.transcripts = [];
   const { result, upload } = state;
-  // Cards pop in when what they show changes, not on every redraw (language, resize...).
-  const shown = [state.job, !!result, upload?.url, state.running, selectedModes()].join("|");
-  cards.classList.toggle("still", shown === state.cardsShown);
+  // Cards pop in when what they show changes, not on every redraw (language, resize, a job
+  // starting: the waveform pulse already says that).
+  const shown = [upload?.url, selectedModes()].join("|");
+  cards.classList.toggle("still", shown === state.cardsShown && result === state.cardsResult);
   state.cardsShown = shown;
+  state.cardsResult = result;
 
   if (result) {
     const stem = result.filename.replace(/\.[^.]+$/, "");
