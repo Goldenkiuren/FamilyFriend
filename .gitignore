@@ -165,3 +165,8 @@ cython_debug/
 *.txt
 *.flac
 *.m4a
+# ...except the published audio examples
+!assets/audio/*.mp3
+# Local audio and results
+inputs/
+outputs/

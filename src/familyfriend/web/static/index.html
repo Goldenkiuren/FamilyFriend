@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FamilyFriend</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main id="app">
+    <header class="masthead">
+      <canvas class="pixel-title" data-text="FAMILYFRIEND" data-scale="5"></canvas>
+      <canvas class="pixel-title" id="subtitle" data-text="KEEP IT CLEAN!" data-scale="2" data-color="#ffd25e"></canvas>
+    </header>
+
+    <section id="error-screen" class="screen" hidden>
+      <p class="lead" data-i18n="serverDown">Can't reach the FamilyFriend server.</p>
+      <p class="note" data-i18n-html="serverHint">Start it with <code>python -m familyfriend.web</code> and reload this page.</p>
+    </section>
+
+    <section id="main-screen" class="window" hidden>
+      <header class="titlebar">
+        <span data-i18n="titlebar">familyfriend: 3 ways to censor speech</span>
+        <span class="titlebar-right">
+          <span class="device" id="device"></span>
+          <span class="lang" id="lang" role="group" aria-label="Language / Idioma">
+            <button type="button" data-lang="en" lang="en">EN</button><button type="button" data-lang="pt" lang="pt">PT</button>
+          </span>
+        </span>
+      </header>
+
+      <div class="body">
+        <div class="input-column">
+          <label class="drop-zone" id="drop-zone" tabindex="0">
+            <input id="file-input" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.webm" hidden>
+            <span class="drop-text" id="drop-text" data-i18n-html="drop">Drop an audio file here<br>or click to pick one</span>
+            <span class="clip" id="clip" hidden>
+              <span class="clip-name" id="clip-name"></span>
+              <span class="clip-meta" id="clip-meta"></span>
+            </span>
+          </label>
+          <button class="button record" id="record" type="button" data-i18n="record">&#9679; Record from mic</button>
+
+          <p class="label" data-i18n="modes">Censor modes</p>
+          <div class="modes" id="modes"></div>
+
+          <details class="advanced" id="words">
+            <summary id="words-summary">Your words</summary>
+            <p class="hint" data-i18n-html="wordsHint">Added to the built-in list for Beep and Synonym clone. One word per line; <code>word = swap</code> sets what the clone says.</p>
+            <label class="field-label" for="words-censor" data-i18n="wordsCensor">Also censor</label>
+            <textarea id="words-censor" rows="3" spellcheck="false" placeholder="badass = awesome&#10;frick"></textarea>
+            <label class="field-label" for="words-allow" data-i18n="wordsAllow">Never censor</label>
+            <textarea id="words-allow" rows="2" spellcheck="false" placeholder="ass"></textarea>
+          </details>
+
+          <details class="advanced">
+            <summary data-i18n="sensitivity">Rewrite sensitivity</summary>
+            <p class="hint" data-i18n="sensitivityHint">A sentence is rewritten when any label scores above its threshold. Lower is stricter.</p>
+            <div class="sliders" id="sliders"></div>
+          </details>
+          <label class="check">
+            <input type="checkbox" id="vad" checked>
+            <span data-i18n="vad">Voice filter (off for music or noise)</span>
+          </label>
+
+          <button class="button go" id="go" type="button" disabled data-i18n="go">Censor it!</button>
+
+          <p class="label" data-i18n="progress">Progress</p>
+          <ol class="console" id="console" aria-label="Progress log"></ol>
+        </div>
+
+        <div class="results-column">
+          <div class="results-head">
+            <p class="verdict" id="verdict" aria-live="polite">Waiting for audio...</p>
+            <div class="toolbar" id="toolbar" hidden>
+              <button class="button small" id="fix" type="button" aria-pressed="false" data-i18n="fix">&#9998; Fix by clicking</button>
+              <button class="button small apply" id="apply" type="button" hidden></button>
+              <a class="button small" id="zip" data-i18n="zip">&#10515; All files (zip)</a>
+            </div>
+          </div>
+          <div class="cards" id="cards"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,138 +1,209 @@
 # FamilyFriend
 
-**FamilyFriend** is a desktop application that automatically censors toxic speech in
-audio. You load an audio file (or record from your microphone), and it transcribes the
-speech, detects toxic/abusive/hateful content, and produces a censored version of the
-audio using one of three strategies — from a simple beep up to a full AI rewrite that
-re-synthesizes the speaker's own voice.
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![CUDA](https://img.shields.io/badge/GPU-NVIDIA%20CUDA-76B900?logo=nvidia&logoColor=white)](#requirements)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> **Scope (current version):** English-language audio only, and an NVIDIA GPU with CUDA
-> is required. See [Requirements](#requirements).
+**FamilyFriend censors toxic speech in audio, fully offline: with a beep, a milder word, or
+an LLM rewrite spoken in the speaker's own cloned voice.**
 
----
+![A clip dropped into the FamilyFriend viewer, two words added to the word list, the clip censored three ways, two edits fixed by clicking, and the interface switched to Portuguese](assets/demo.gif)
+
+<sub>Recorded automatically in headless Chrome against the real models on an RTX 4080 SUPER;
+the model wait is sped up 3× and the rest 1.25×. The pointer is drawn by the recorder. The
+clip is a made-up rant, synthesized with F5-TTS's bundled example voice.</sub>
+
+Built for the Deep Learning course at UFRGS (2026). Code by Augusto Mattei Grohmann.
+
+## Results
+
+The demo clip in the GIF (29 s, all three modes, with `idiots = goofballs` and
+`stupid = silly` added to the word list), on an RTX 4080 SUPER:
+
+| Mode | Edits | Excerpt of the censored transcript |
+|------|-------|------------------------------------|
+| Beep | 5 words beeped | "so the ███ printer jammed again, and this ███ thing ate my whole report" |
+| Synonym clone | 5 words swapped | "the darn printer jammed again … that office are worthless goofballs" |
+| Contextual rewrite | 1 passage rewritten | "the team behind that department is full of resourceful geniuses who always find solutions" |
+
+| Run | Time |
+|-----|------|
+| First job after the server starts, all three modes (weights in the OS file cache) | 22–26 s |
+| The same, with the weights read from a cold disk | 70 s |
+| Re-render after a fix: beep only / beep and synonym clone | under 0.1 s / 4.3 s |
+
+The test suite (38 tests) runs the word list, the transcript helpers, the language check,
+the DSP splicing and the viewer's HTTP API with fake models, in about 5 seconds and without a
+GPU.
 
 ## How it works
 
-The pipeline runs entirely offline on your machine:
-
-1. **Transcription** — [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
-   (`large-v3`) transcribes the audio with word-level timestamps. A 16 kHz mono copy is
-   made for Whisper while the working audio stays at its native sample rate, preserving
-   output quality. A VAD (Voice Activity Detection) filter can be toggled in the UI.
-2. **Toxicity detection** — [`unitary/unbiased-toxic-roberta`](https://huggingface.co/unitary/unbiased-toxic-roberta)
-   scores the text across several labels (toxicity, identity attack, severe toxicity,
-   obscenity, insult, threat, sexual content). Each label has its own sensitivity slider.
-3. **Censoring** — one of three modes (below) edits only the toxic spans of the audio,
-   splicing the result back into the original with equal-power crossfades so the
-   surrounding audio and ambience are untouched.
-
-### The three censor modes
+### Censor modes
 
 | # | Mode | What it does | Engine |
 |---|------|--------------|--------|
-| 1 | **Beep** | Overlays a beep tone on each profane word found by a hard dictionary match. | Dictionary + DSP |
-| 2 | **Synonym clone** | Replaces each profane word with a cleaner synonym, re-spoken in the speaker's own voice. | Dictionary + F5-TTS |
-| 3 | **Contextual rewrite** | Detects hateful/abusive *sentences* with RoBERTa, then uses an LLM to rewrite them, neutralizing the hate, and re-synthesizes the speaker's voice. | RoBERTa + Qwen + F5-TTS |
+| 1 | **Beep** | Beeps over each profane word, tightened to the word's real acoustic boundaries. | Dictionary + DSP |
+| 2 | **Synonym clone** | Swaps each profane word for a milder synonym and re-speaks the phrase in the speaker's voice. | Dictionary + F5-TTS |
+| 3 | **Contextual rewrite** | Detects hateful or abusive *sentences*, rewrites them to neutralize the intent, and re-speaks them in the speaker's voice. | RoBERTa + Qwen 2.5 + F5-TTS |
 
-Mode 4 ("all") produces all three outputs in one run.
+Any combination of the three can run on the same clip, side by side.
 
-### How the contextual rewrite (mode 3) works
+### Pipeline
 
-This is the most involved mode:
+```mermaid
+flowchart LR
+    A[Audio file / mic] --> B["Whisper large-v3<br/>word timestamps"]
+    B --> C{Mode}
+    C -->|1, 2| D["Dictionary match<br/>+ your words"]
+    C -->|3| E["RoBERTa<br/>windowed detection"]
+    E --> F["Qwen 2.5 rewrite<br/>+ verify loop"]
+    D -->|1| G[Beep DSP]
+    D -->|2| H[F5-TTS voice clone]
+    F --> H
+    G --> I["Splice into original<br/>equal-power crossfades"]
+    H --> I
+    I --> J[Censored audio + transcripts]
+    J -.->|fix by clicking| I
+```
 
-- **Phrase grouping** — Whisper words are grouped into phrases at pauses and sentence
-  punctuation.
-- **Windowed detection** — each phrase is scored both as a whole *and* in overlapping
-  ~10-word windows, so a short hateful span buried in a long sentence isn't diluted below
-  the detection threshold.
-- **Region coalescing** — contiguous toxic phrases are merged into a single region so
-  the rewrite reads as one coherent passage.
-- **Context-aware rewrite** — the LLM ([`Qwen/Qwen2.5-3B-Instruct`](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct))
-  rewrites each region with its neighboring (non-toxic) sentences supplied as read-only
-  context, so the rewrite flows into the surrounding narrative.
-- **Verify loop** — the rewrite is cleaned, run through the dictionary again, and
-  re-scored by RoBERTa. The first attempt is deterministic (greedy); if it's still toxic,
-  it retries with sampling (up to 3 attempts), then falls back to a safe neutral sentence.
-- **Voice reference** — F5-TTS clones the speaker using a short (~6 s) clip of the
-  region's own audio as reference. Keeping the reference short avoids an F5 failure mode
-  where long references get echoed/repeated in the output.
+1. **Transcription.** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `large-v3`
+   produces word-level timestamps. Whisper gets a 16 kHz copy; all editing happens at the
+   recording's native sample rate, so output quality is preserved. Whisper also guesses the
+   language, and a warning is shown when the speech doesn't sound like English.
+2. **Detection.** Modes 1 and 2 use a curated profanity dictionary, extended by the user's
+   own word list. Mode 3 scores text with
+   [`unitary/unbiased-toxic-roberta`](https://huggingface.co/unitary/unbiased-toxic-roberta)
+   across seven labels, each with its own sensitivity slider.
+3. **Editing.** Only the toxic spans are touched. Cuts are placed in real pauses (energy
+   valleys), regenerated speech is loudness-matched to what it replaces, and everything is
+   spliced back with equal-power crossfades so surrounding audio and ambience stay intact.
+4. **Fixing.** Corrections made by clicking the transcript go straight back to the editing
+   step: the transcript and the analysis are reused, so only the audio of the changed modes is
+   rendered again. Re-running the same clip with other modes, thresholds or words also skips
+   Whisper.
 
-> Mode 3 is the newest and least battle-tested feature. It can occasionally leave a small
-> artifact or, on very long rewrites, wander. Modes 1 and 2 are the most robust.
+### Inside the contextual rewrite (mode 3)
 
----
+- **Phrase grouping.** Words are grouped into phrases at pauses and sentence punctuation.
+- **Windowed detection.** Each phrase is scored as a whole *and* in overlapping ~10-word
+  windows, so a short hateful span is not diluted by a long sentence.
+- **Region merging.** Consecutive toxic phrases become one region, rewritten as a coherent
+  passage.
+- **Context-aware rewrite.** [Qwen2.5-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct)
+  rewrites the region with the neighbouring sentences as read-only context, so the result
+  flows into the surrounding narrative.
+- **Verify loop.** The rewrite is cleaned, passed through the dictionary and re-scored by
+  RoBERTa. The first attempt is greedy (reproducible); failures are retried with sampling, then
+  fall back to a neutral sentence. Retries and fallbacks are reported in the progress log.
+- **Voice reference.** F5-TTS clones the speaker from a short (~6 s) clip of the region
+  itself. Longer references make F5 echo or repeat them.
+- **VRAM budgeting.** Whisper is released after transcription and the NLP models are parked in
+  system RAM before F5-TTS loads, so the models never all sit in VRAM at once.
 
-## Requirements
+## Getting started
 
-- **NVIDIA GPU with CUDA.** The app loads Whisper `large-v3`, RoBERTa, Qwen-3B and F5-TTS.
-  Models are loaded on demand and the NLP models are offloaded to system RAM before
-  F5-TTS runs to fit in VRAM, but a GPU with ~16 GB is recommended. **CPU is not
-  supported** — the app shows an error if no CUDA device is found.
-- **Python 3.12** (see `.python-version`).
-- **First run downloads several GB** of model weights from Hugging Face — an internet
-  connection and free disk space are required the first time.
-- **Linux only:** install PortAudio before running:
-  ```bash
-  sudo apt update
-  sudo apt install libportaudio2 portaudio19-dev
-  ```
+### Requirements
 
----
+- **NVIDIA GPU with CUDA**, ~11 GB of free VRAM for mode 3 (modes 1 and 2 need much less).
+  CPU is not supported.
+- **Python 3.12** and [uv](https://github.com/astral-sh/uv).
+- **Internet on first run**: several GB of model weights are downloaded from Hugging Face.
+- **A browser** for the viewer. Recording needs microphone permission.
 
-## Installation
-
-This project uses [uv](https://github.com/astral-sh/uv) for dependency management.
+### Install
 
 ```bash
-# Install dependencies into a local virtual environment
+git clone https://github.com/Goldenkiuren/FamilyFriend.git
+cd FamilyFriend
 uv sync
 ```
 
-## Running
+### The viewer
 
 ```bash
-uv run python main.py
+uv run familyfriend-web
 ```
 
-This opens the FamilyFriend window. From there you can:
+It opens `http://127.0.0.1:7862`; the models load on the first job, and the server only
+listens on this computer. Drop an audio file (`.wav`, `.mp3`, `.ogg`, `.flac`, `.m4a`) or
+record from the mic, pick the modes and press **Censor it!** Each mode gets a card with a
+player, a waveform with the edits marked, a download link and the censored transcript; hover a
+highlight to see what was said.
 
-- **Carregar arquivo** — load an audio file (`.wav`, `.mp3`, `.ogg`, `.flac`, `.m4a`).
-- **Gravar microfone** — record from the microphone, then stop to process.
+- **Your words.** Words the built-in dictionary lacks go in *Also censor*, one per line;
+  `word = swap` sets what the synonym clone says instead (without one it says "bleep"). Words
+  in *Never censor* are left alone even if the dictionary has them. Both lists are kept in the
+  browser.
+- **Fix by clicking.** With this toggle on, clicking a word in the beep or synonym-clone
+  transcript censors or restores it, and clicking a rewrite restores what was said. Fixes are
+  shown dashed until **Apply** re-renders them, usually in a few seconds.
+- **All files (zip).** Downloads the original, every censored version and a transcript per
+  mode.
+- **English and Portuguese.** Switch in the title bar, or open the page with `?lang=pt`.
 
-### Options in the UI
+### The command line
 
-- **Modo de censura** — choose mode 1–4 (see table above).
-- **Filtros Avançados** (sidebar) — per-label sensitivity sliders. A slider at its
-  maximum (shown as "Desativado") turns that label off.
-- **Salvar cópia do áudio original** — also save the untouched recording (mic only).
-- **Salvar .txt com transcrições** — save original and censored transcripts.
-- **Ativar VAD Filter** — voice-activity detection; disable it for noisy music.
+```bash
+uv run familyfriend-censor talk.mp3 -o out/                   # all three modes
+uv run familyfriend-censor talk.mp3 --modes beep clone --words my_words.txt
+```
 
-### Output
+It writes `<name>_<mode>.wav` plus a transcript for each mode. The `--words` file uses the
+viewer's format, with `!` marking a word never to censor:
 
-Results are written to a subfolder (named after your chosen output file) containing the
-censored audio, and optionally the original copy and the transcripts. Output preserves
-the source sample rate and, where possible, bit depth.
+```text
+badass = awesome    # censor; the synonym clone says "awesome"
+frick               # censor; the synonym clone says "bleep"
+!ass                # never censor (a donkey)
+```
 
----
+### Tests
+
+```bash
+uv run pytest
+uv run ruff check .
+```
 
 ## Project layout
 
-| File | Responsibility |
-|------|----------------|
-| `main.py` | CustomTkinter GUI, audio capture/loading, and the processing orchestration. |
-| `toxic_classifier.py` | `ToxicCensor` — RoBERTa detection (incl. windowing), the Qwen rewrite + verify loop, and the dictionary matcher. |
-| `audio_censor.py` | `AudioCensor` — all DSP: beep generation, phrase grouping, boundary detection, crossfade splicing, and the offline voice-replacement pipeline. |
-| `voice_cloner.py` | `VoiceCloner` — thin wrapper around F5-TTS for zero-shot voice synthesis. |
-| `toxic_synonyms.py` | The profanity → synonym dictionary used by modes 1, 2 and the rewrite post-pass. |
+```
+src/familyfriend/
+  web/              browser viewer: local server + pixel page (familyfriend-web)
+  cli.py            command-line batch censoring (familyfriend-censor)
+  pipeline.py       orchestration: transcribe → analyze → render, and re-render for fixes
+  toxicity.py       dictionary matching, RoBERTa detection, Qwen rewrite + verify
+  audio_censor.py   DSP: beeps, pause detection, loudness matching, crossfade splicing
+  voice_cloner.py   F5-TTS zero-shot voice cloning wrapper
+  transcript.py     pure helpers over Whisper word lists: tokens, fixes, transcripts
+  wordlist.py       the user's own words to censor or allow
+  synonyms.py       profanity → synonym dictionary
+  config.py         sample rates, model ids, default thresholds
+tests/              unit tests and an HTTP API test with fake models
+assets/             demo GIF, viewer screenshot and audio examples
+```
 
----
+## Limitations
 
-## Limitations & notes
+- **English only.** Whisper is pinned to English, and the classifier and dictionary are
+  English. Other languages get a warning, not a translation.
+- **Mode 3 rewrites whole sentences.** Consecutive flagged sentences are merged into one
+  passage, so a mild swear word next to an insult is rewritten along with it; in the demo,
+  four of the clip's six phrases became one cheerful passage. Detection depends on RoBERTa's
+  judgment, so some hateful content can slip through, and long rewrites can wander or leave a
+  small artifact. Modes 1 and 2 are the most robust.
+- **Single words only.** The dictionary and the word list match one word at a time, not
+  phrases.
+- **One job at a time.** The viewer queues jobs for its single GPU and keeps the last four in
+  memory, so older results expire.
 
-- **English only** by design — Whisper is pinned to English and the toxicity model and
-  synonym dictionary are English.
-- **NVIDIA/CUDA only** — no CPU fallback.
-- The RoBERTa model is pinned to a specific PR revision (`refs/pr/4`) on Hugging Face for
-  compatibility; this is intentional.
-- Mode 3 (contextual rewrite) is experimental — see the note above.
+## License
+
+The FamilyFriend source code is released under the [MIT License](LICENSE). The models it
+downloads have their own licenses, some of them non-commercial:
+
+| Model | License |
+|-------|---------|
+| [F5-TTS](https://huggingface.co/SWivid/F5-TTS) weights | CC BY-NC 4.0 (non-commercial) |
+| [Qwen2.5-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct) | Qwen Research License |
+| [unbiased-toxic-roberta](https://huggingface.co/unitary/unbiased-toxic-roberta) | Apache 2.0 |
+| [faster-whisper-large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) | MIT |
